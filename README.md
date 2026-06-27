@@ -65,6 +65,7 @@ voyah_tc/
 ├── visualize_results.py               # 充电会话可视化
 ├── benchmark_inference_speed.py       # 推理速度测试
 ├── generate_report.py                 # 报告生成脚本
+├── verify.py                           # 端到端验证脚本
 ├── main.py                            # 一键运行入口
 ├── requirements.txt                   # Python 依赖
 ├── .gitignore
@@ -93,6 +94,7 @@ python compare_models.py            # 模型对比 + 生成图表
 python visualize_results.py         # 充电会话可视化
 python benchmark_inference_speed.py # 推理速度测试
 python generate_report.py           # 生成 Word 报告
+python verify.py                    # 端到端验证
 ```
 
 ---
