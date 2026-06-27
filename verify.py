@@ -84,9 +84,9 @@ ssr = np.sum((y_test - y_pred)**2)
 sst = np.sum((y_test - np.mean(y_test))**2)
 r2 = 1 - ssr/sst
 
-print(f"  MAE = {mae_min:.2f} min, RMSE = {rmse_min:.2f} min, R² = {r2:.4f}")
+print(f"  MAE = {mae_min:.2f} min, RMSE = {rmse_min:.2f} min, R2 = {r2:.4f}")
 check(mae_min < 15, f"测试集 MAE < 15 min (实际 {mae_min:.1f})")
-check(r2 > 0.85, f"测试集 R² > 0.85 (实际 {r2:.4f})")
+check(r2 > 0.85, f"测试集 R2 > 0.85 (实际 {r2:.4f})")
 
 section("4. 输出产物")
 
@@ -114,4 +114,4 @@ if ERRORS:
         print(e)
     sys.exit(1)
 else:
-    print(f"\n  ALL PASSED — XGBoost: MAE={mae_min:.1f}min, R²={r2:.4f}")
+    print(f"\n  ALL PASSED — XGBoost: MAE={mae_min:.1f}min, R2={r2:.4f}")

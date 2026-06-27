@@ -78,5 +78,5 @@ class MLPWrapper:
 
 
 def build_model(input_dim: int, params: dict | None = None) -> MLPWrapper:
-    """构建轻量 MLP 模型（15,874 参数）。"""
+    """构建轻量 MLP 模型（16→64→32→1，3,393 参数）。"""
     return MLPWrapper(input_dim, params or MLP_PARAMS)
