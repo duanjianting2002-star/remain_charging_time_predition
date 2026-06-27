@@ -77,7 +77,7 @@ def main(skip_train: bool = False):
 
     # ===== Step 6: 训练 =====
     print("\n[Step 6/8] Training models...")
-    from train_utils import cross_validate, evaluate, save_best_model, save_history
+    from train_utils import cross_validate, evaluate, save_all_models, save_history
 
     results = {}
 
@@ -121,7 +121,7 @@ def main(skip_train: bool = False):
         soc_idx = FEATURE_COLS.index("current_soc")
         plot_mae_by_soc(y_test, y_pred, X_test[:, soc_idx], name, f"mae_by_soc_{name}.png")
 
-    save_best_model(results)
+    save_all_models(results)
     save_history({
         name: {"test_metrics": res["test_metrics"], "cv_scores": res["cv_scores"]}
         for name, res in results.items()

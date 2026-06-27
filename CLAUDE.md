@@ -60,3 +60,19 @@ data/DATA.csv → data_utils.load_full_data → clean_data → interpolate_data
 - **目标**: remaining_seconds until session end (not fixed SOC target)
 - **内存**: chunksize=100k, 先筛选充电时段再加载
 - **Best model**: XGBoost (MAE=9.19min, R²=0.91) → models/best_model_improved.pkl
+
+## Verification
+
+```bash
+python verify.py   # 端到端验证：数据→特征→模型→输出，检查 25+ 项断言
+```
+
+## Collaboration Notes
+
+- 用户是同济大学车辆工程研究生，用中文交流
+- **直接做事，减少仪式感**：简单问题不要进 plan mode，直接回答或改代码
+- **理解意图优先**：用户说"整理报告"不是让你机械罗列图表，而是说清项目思路、图要解释含义
+- 改代码时顺手更新 README / CLAUDE.md 中相关引用
+- 数据文件大（528MB），用 parquet 格式；原始 CSV 不入 git
+- 生成报告用 Word (.docx)，不要 PDF
+

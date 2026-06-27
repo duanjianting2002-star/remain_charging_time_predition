@@ -7,7 +7,7 @@ import numpy as np
 from data_utils import load_full_data, clean_data, interpolate_data
 from data_utils import extract_charging_sessions, split_sessions, session_summary
 from data_utils import build_features, build_features_dataframe
-from train_utils import cross_validate, evaluate, save_best_model, save_history
+from train_utils import cross_validate, evaluate, save_all_models, save_history
 from configs.base_config import FEATURE_COLS
 
 
@@ -68,7 +68,7 @@ def main():
         m = res["test_metrics"]
         print(f"  {name:>12s}: MAE={m['MAE_min']:.2f}min  RMSE={m['RMSE_min']:.2f}min  R²={m['R2']:.4f}")
 
-    save_best_model(results)
+    save_all_models(results)
     save_history({
         name: {"test_metrics": res["test_metrics"], "cv_scores": res["cv_scores"]}
         for name, res in results.items()

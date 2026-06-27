@@ -40,27 +40,29 @@ def evaluate(model, X: np.ndarray, y: np.ndarray) -> dict:
     }
 
 
-def save_best_model(results: dict) -> str | None:
-    """保存最优模型到 models/ 目录。"""
+def save_all_models(results: dict) -> list[str]:
+    """保存所有模型到 models/ 目录。"""
     os.makedirs(MODELS_DIR, exist_ok=True)
-    best_name = min(results, key=lambda n: results[n]["test_metrics"]["MAE_min"])
+    paths = []
 
-    model_obj = results[best_name]["model"]
-    if best_name == "MLP":
-        import torch
-        path = os.path.join(MODELS_DIR, "best_model_lightweight.pth")
-        torch.save(model_obj.model.state_dict(), path)
-    elif best_name == "XGBoost":
-        path = os.path.join(MODELS_DIR, "best_model_improved.pkl")
-        with open(path, "wb") as f:
-            pickle.dump(model_obj, f)
-    else:
-        path = os.path.join(MODELS_DIR, "best_model_base.pkl")
-        with open(path, "wb") as f:
-            pickle.dump(model_obj, f)
+    for name, res in results.items():
+        model_obj = res["model"]
+        if name == "MLP":
+            import torch
+            path = os.path.join(MODELS_DIR, "best_model_lightweight.pth")
+            torch.save(model_obj.model.state_dict(), path)
+        elif name == "XGBoost":
+            path = os.path.join(MODELS_DIR, "best_model_improved.pkl")
+            with open(path, "wb") as f:
+                pickle.dump(model_obj, f)
+        else:
+            path = os.path.join(MODELS_DIR, "best_model_base.pkl")
+            with open(path, "wb") as f:
+                pickle.dump(model_obj, f)
+        paths.append(path)
+        print(f"  {name} saved to {path}")
 
-    print(f"\nBest model ({best_name}) saved to {path}")
-    return path
+    return paths
 
 
 def save_history(history: dict, filename: str = "training_history.json") -> None:

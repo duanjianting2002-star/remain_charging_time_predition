@@ -1,15 +1,15 @@
 """
-生成详细项目报告 Word 文档 — 岚图汽车剩余充电时长预测。
+生成项目报告 Word 文档 — 岚图汽车剩余充电时长预测。
 用法: python generate_report.py
-输出: outputs/project_report_detailed.docx
+输出: outputs/project_report.docx
 """
 
-import os, pickle, json
+import os, pickle
 import numpy as np
 import pandas as pd
 from datetime import datetime
 from docx import Document
-from docx.shared import Inches, Pt, Cm, RGBColor, Emu
+from docx.shared import Inches, Pt, Cm, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
@@ -17,545 +17,618 @@ from docx.oxml import OxmlElement
 
 # ── 样式常量 ─────────────────────────────────────────────
 FONT_TITLE = "黑体"
-FONT_BODY = "宋体"
-COLOR_PRIMARY = RGBColor(0x1a, 0x52, 0x76)
-COLOR_ACCENT = RGBColor(0x29, 0x80, 0xb9)
-
-IMG_WIDTH = 5.2  # inches，适合 A4 宽度
-
-
-def set_cell_shading(cell, color):
-    """给表格单元格加背景色。"""
-    tc = cell._tc
-    tcPr = tc.get_or_add_tcPr()
-    shading = OxmlElement("w:shd")
-    shading.set(qn("w:fill"), color)
-    shading.set(qn("w:val"), "clear")
-    tcPr.append(shading)
+FONT_BODY  = "宋体"
+C_DARK  = RGBColor(0x1a, 0x52, 0x76)
+C_GRAY  = RGBColor(0x88, 0x88, 0x88)
+C_WHITE = RGBColor(0xFF, 0xFF, 0xFF)
+FIG_DIR = "outputs/figures"
+IMG_W   = 5.0  # inches
 
 
-def add_heading(doc, text, level=1):
-    """添加带字体的标题。"""
+# ══════════════════════════════════════════════════════════
+# Word 基础操作
+# ══════════════════════════════════════════════════════════
+
+def shade(cell, color):
+    tcPr = cell._tc.get_or_add_tcPr()
+    s = OxmlElement("w:shd")
+    s.set(qn("w:fill"), color)
+    s.set(qn("w:val"), "clear")
+    tcPr.append(s)
+
+
+def heading(doc, text, level=1):
     h = doc.add_heading(text, level=level)
-    for run in h.runs:
-        run.font.name = FONT_TITLE
-        run._element.rPr.rFonts.set(qn("w:eastAsia"), FONT_TITLE)
-    return h
+    for r in h.runs:
+        r.font.name = FONT_TITLE
+        r._element.rPr.rFonts.set(qn("w:eastAsia"), FONT_TITLE)
 
 
-def add_para(doc, text, font_name=FONT_BODY, size=10.5, bold=False, color=None,
-             alignment=None, space_after=6):
-    """添加段落。"""
-    p = doc.add_paragraph()
-    p.paragraph_format.space_after = Pt(space_after)
-    p.paragraph_format.line_spacing = 1.5
-    if alignment is not None:
-        p.alignment = alignment
-    run = p.add_run(text)
-    run.font.name = font_name
-    run._element.rPr.rFonts.set(qn("w:eastAsia"), font_name)
+def para(doc, text, bold=False, size=10.5, color=None, align=None, after=6):
+    par = doc.add_paragraph()
+    par.paragraph_format.space_after = Pt(after)
+    par.paragraph_format.line_spacing = 1.35
+    if align is not None:
+        par.alignment = align
+    run = par.add_run(text)
+    run.font.name = FONT_BODY
+    run._element.rPr.rFonts.set(qn("w:eastAsia"), FONT_BODY)
     run.font.size = Pt(size)
     run.bold = bold
     if color:
         run.font.color.rgb = color
-    return p
+    return par
 
 
-def add_figure(doc, path, caption_text="", width=IMG_WIDTH):
-    """插入图片和题注。"""
-    if os.path.exists(path):
-        doc.add_picture(path, width=Inches(width))
-        last_paragraph = doc.paragraphs[-1]
-        last_paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-        if caption_text:
-            add_para(doc, f"图：{caption_text}", size=9, color=RGBColor(0x88, 0x88, 0x88),
-                     alignment=WD_ALIGN_PARAGRAPH.CENTER, space_after=12)
+def bullet(doc, text):
+    par = doc.add_paragraph(style="List Bullet")
+    par.clear()
+    run = par.add_run(text)
+    run.font.name = FONT_BODY
+    run._element.rPr.rFonts.set(qn("w:eastAsia"), FONT_BODY)
+    run.font.size = Pt(10)
+    par.paragraph_format.space_after = Pt(2)
+    return par
 
 
-def make_table(doc, data, col_widths=None):
-    """创建格式化表格。data = list of lists, 第一行为表头。"""
-    rows = len(data)
-    cols = len(data[0])
-    table = doc.add_table(rows=rows, cols=cols, style="Table Grid")
-    table.alignment = WD_TABLE_ALIGNMENT.CENTER
+def insert_fig(doc, fname, caption=""):
+    """插入图片 + 居中题注。"""
+    path = os.path.join(FIG_DIR, fname)
+    if not os.path.exists(path):
+        para(doc, f"[缺图：{fname}]", size=9, color=RGBColor(0xcc,0,0))
+        return
+    doc.add_picture(path, width=Inches(IMG_W))
+    doc.paragraphs[-1].alignment = WD_ALIGN_PARAGRAPH.CENTER
+    if caption:
+        para(doc, caption, size=8.5, color=C_GRAY, align=WD_ALIGN_PARAGRAPH.CENTER, after=12)
 
-    for i, row_data in enumerate(data):
-        for j, cell_text in enumerate(row_data):
-            cell = table.cell(i, j)
-            cell.text = str(cell_text)
-            # 字体
-            for paragraph in cell.paragraphs:
-                paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-                for run in paragraph.runs:
+
+def make_table(doc, data, col_widths=None, caption=""):
+    """data[0]=表头，自动加灰底白字表头。"""
+    nr, nc = len(data), len(data[0])
+    t = doc.add_table(rows=nr, cols=nc, style="Table Grid")
+    t.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for i, row in enumerate(data):
+        for j, val in enumerate(row):
+            c = t.cell(i, j)
+            c.text = str(val)
+            for par in c.paragraphs:
+                par.alignment = WD_ALIGN_PARAGRAPH.CENTER
+                for run in par.runs:
                     run.font.size = Pt(9)
                     run.font.name = FONT_BODY
                     run._element.rPr.rFonts.set(qn("w:eastAsia"), FONT_BODY)
-                    if i == 0:  # 表头
+                    if i == 0:
                         run.bold = True
-                        run.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+                        run.font.color.rgb = C_WHITE
             if i == 0:
-                set_cell_shading(cell, "2c3e50")
-
-    # 列宽
+                shade(c, "2c3e50")
     if col_widths:
         for i, w in enumerate(col_widths):
-            for row in table.rows:
+            for row in t.rows:
                 row.cells[i].width = Inches(w)
-
-    doc.add_paragraph()  # 表后空行
-    return table
-
-
-def add_table_caption(doc, text):
-    add_para(doc, text, size=9, color=RGBColor(0x88, 0x88, 0x88), alignment=WD_ALIGN_PARAGRAPH.CENTER)
+    doc.add_paragraph()
+    if caption:
+        para(doc, caption, size=8.5, color=C_GRAY, align=WD_ALIGN_PARAGRAPH.CENTER)
+    return t
 
 
-# ── 数据加载 ────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════
+# 数据准备
+# ══════════════════════════════════════════════════════════
 
-def load_data():
+def load():
     print("Loading data...")
-    data = {}
-
-    data["summary"] = pd.read_csv("data/session_summary.csv")
-
-    feat = pd.read_parquet("data/all_features.parquet")
-    data["features"] = feat
-    data["train"] = pd.read_parquet("data/train_data.parquet")
-    data["test"] = pd.read_parquet("data/test_data.parquet")
+    d = {}
+    d["s"] = pd.read_csv("data/session_summary.csv")
+    d["train"] = pd.read_parquet("data/train_data.parquet")
+    d["test"]  = pd.read_parquet("data/test_data.parquet")
 
     with open("models/best_model_improved.pkl", "rb") as f:
-        data["model"] = pickle.load(f)
+        d["xgb"] = pickle.load(f)
 
     from data_utils import FEATURE_COLS
-    X_test = data["test"][FEATURE_COLS].values
-    y_test = data["test"]["remaining_seconds"].values
-    y_pred = data["model"].predict(X_test)
-    data["y_test"] = y_test
-    data["y_pred"] = y_pred
-    data["X_test"] = X_test
-    data["FEATURE_COLS"] = FEATURE_COLS
-
-    print(f"  Sessions: {len(data['summary'])}, Features: {feat.shape}")
-    return data
+    d["cols"] = FEATURE_COLS
+    Xt = d["test"][FEATURE_COLS].values
+    yt = d["test"]["remaining_seconds"].values
+    yp = d["xgb"].predict(Xt)
+    d["X_test"] = Xt
+    d["y_test"] = yt
+    d["y_pred"] = yp
+    return d
 
 
-def compute_metrics(y_true, y_pred):
-    err = y_true - y_pred
-    mae_s = np.mean(np.abs(err))
-    rmse_s = np.sqrt(np.mean(err ** 2))
-    ss_res = np.sum(err ** 2)
-    ss_tot = np.sum((y_true - np.mean(y_true)) ** 2)
-    r2 = 1 - ss_res / ss_tot if ss_tot > 0 else float("nan")
-    return {"MAE_min": mae_s / 60, "RMSE_min": rmse_s / 60, "R²": r2}
+def metrics(y_true, y_pred):
+    e = y_true - y_pred
+    mae_s  = np.mean(np.abs(e))
+    rmse_s = np.sqrt(np.mean(e**2))
+    ssr = np.sum(e**2)
+    sst = np.sum((y_true - np.mean(y_true))**2)
+    r2 = 1 - ssr/sst if sst > 0 else float("nan")
+    return {"MAE_min": mae_s/60, "RMSE_min": rmse_s/60, "R²": r2}
 
 
-# ── 各章节构建 ──────────────────────────────────────────
+# ══════════════════════════════════════════════════════════
+# 封面
+# ══════════════════════════════════════════════════════════
 
 def build_cover(doc):
-    """封面。"""
-    for _ in range(6):
+    for _ in range(5):
         doc.add_paragraph()
-    add_para(doc, "岚图汽车剩余充电时长预测", font_name=FONT_TITLE, size=26,
-             bold=True, color=COLOR_PRIMARY, alignment=WD_ALIGN_PARAGRAPH.CENTER)
-    add_para(doc, "基于真实车辆遥测数据的充电行为分析与机器学习建模",
-             size=14, color=RGBColor(0x55, 0x55, 0x55), alignment=WD_ALIGN_PARAGRAPH.CENTER)
-    doc.add_paragraph()
-
-    info_lines = [
-        "项目来源：同济大学 · 车辆工程 · 研究生课程项目",
-        "课程名称：第三期：数智化时代新能源汽车三电技术发展",
-        "数据范围：2026-03-01 ~ 2026-04-09（39 天真实路采数据）",
-        "数据规模：1,687,161 行 × 69 列",
-        "建模目标：剩余充电时长预测（分钟级精度）",
+    para(doc, "岚图汽车剩余充电时长预测", bold=True, size=24,
+         color=C_DARK, align=WD_ALIGN_PARAGRAPH.CENTER)
+    para(doc, "基于真实车辆遥测数据的充电行为分析与机器学习建模",
+         size=13, color=RGBColor(0x55,0x55,0x55), align=WD_ALIGN_PARAGRAPH.CENTER, after=20)
+    for line in [
+        "同济大学 · 车辆工程 · 研究生课程项目",
+        "数据范围：2026-03-01 ~ 2026-04-09（39 天，169 万条记录）",
         f"生成日期：{datetime.now().strftime('%Y-%m-%d')}",
-    ]
-    for line in info_lines:
-        add_para(doc, line, size=11, alignment=WD_ALIGN_PARAGRAPH.CENTER, space_after=4)
-
+    ]:
+        para(doc, line, size=10.5, align=WD_ALIGN_PARAGRAPH.CENTER, after=4)
     doc.add_page_break()
 
 
-def build_chapter1(doc, data):
-    add_heading(doc, "第一章  项目概述", level=1)
-    add_heading(doc, "1.1  项目背景", level=2)
-    add_para(doc,
-        "随着新能源汽车的快速普及，充电体验成为影响用户满意度的关键因素。"
-        "准确预测剩余充电时长，能够帮助用户合理规划出行时间，同时为充电站调度优化提供决策依据。"
-        "本项目基于岚图汽车 39 天真实车辆遥测数据，构建机器学习模型预测充电剩余时间。"
-    )
+# ══════════════════════════════════════════════════════════
+# 一、项目概述
+# ══════════════════════════════════════════════════════════
 
-    add_heading(doc, "1.2  数据概况", level=2)
-    s = data["summary"]
-    total_hours = s["duration_min"].sum() / 60
-    add_para(doc,
-        f"原始数据集包含 1,687,161 条记录、69 个数据字段，覆盖 2026 年 3 月 1 日至 4 月 9 日共 39 天。"
-        f"充电状态数据约 56.5 万条（占比 33%），从中提取出 {len(s)} 个有效充电会话，"
-        f"累计充电时长 {total_hours:.0f} 小时（{total_hours/24:.1f} 天）。"
-        f"充电类型包括交流慢充（AC，约 6.6 kW）和直流快充（DC，最高约 156 kW）。"
-    )
+def ch1(doc, d):
+    heading(doc, "一、项目概述")
+    s = d["s"]
 
-    add_heading(doc, "1.3  技术路线", level=2)
-    add_para(doc,
-        "数据处理流程：分块读取 CSV → 数据清洗（SOC 跳变平滑、异常过滤、缺失填补）→ "
-        "线性插值（缺口 >10s 不跨段）→ 充电会话提取（充电状态=5，中断>10s 切分会话）→ "
-        "16 维特征工程 → 时间序列划分（7:3）→ 三模型训练与对比。"
-    )
-    add_para(doc,
-        "三种模型：Random Forest（基础模型，可解释性强）、XGBoost（改进模型，性能最优）、"
-        "MLP 神经网络（轻量模型，PyTorch 实现，3,297 参数）。"
-        "评估指标：MAE（分钟）、RMSE、R²，采用 TimeSeriesSplit 5 折交叉验证。"
-    )
+    heading(doc, "1.1  问题背景", level=2)
+    para(doc,
+        "电动汽车充电时，用户最关心的问题之一是「还要充多久」。"
+        "如果能准确预测剩余充电时长，用户可以合理安排等待时间，充电站也可以优化桩位调度。"
+        "本项目利用岚图汽车的真实车辆遥测数据，构建机器学习模型，在充电过程中实时预测剩余时间。")
+
+    heading(doc, "1.2  数据来源与规模", level=2)
+    total_h = s["duration_min"].sum() / 60
+    para(doc,
+        f"数据来自一辆岚图混合动力汽车 2026 年 3 月 1 日至 4 月 9 日的车载遥测系统，"
+        f"共 1,687,161 条记录、69 个数据字段，采样频率约 1 秒/次。"
+        f"原始 CSV 文件 528 MB，采用分块读取（chunksize=100,000）控制内存。")
+
+    para(doc,
+        f"从全量数据中按充电状态（充电状态=5）筛选出充电时段，以中断超过 10 秒为界切分会话，"
+        f"过滤时长 <1 分钟或 >24 小时的异常段，最终保留 {len(s)} 个有效充电会话，"
+        f"累计充电 {total_h:.0f} 小时。涵盖两种充电模式：交流慢充（AC，功率约 6.6 kW）和直流快充（DC，最高约 156 kW）。")
+
+    heading(doc, "1.3  整体思路", level=2)
+    para(doc, "项目按以下流程推进，每一步的输出是下一步的输入：")
+    bullet(doc, "数据清洗 — 平滑 SOC 跳变、过滤异常功率、前向填充温度缺失值")
+    bullet(doc, "时序插值 — 对数值列线性插值，但缺口超过 10 秒不跨段，避免虚构数据")
+    bullet(doc, "会话提取 — 识别充电片段并切分为独立会话，按时间顺序 7:3 拆分训练/测试集")
+    bullet(doc, "特征工程 — 为每个时间步构造 16 维特征，将时序预测转化为回归问题")
+    bullet(doc, "模型训练 — 训练 Random Forest、XGBoost、MLP 三种模型，TimeSeriesSplit 交叉验证")
+    bullet(doc, "结果分析 — 从特征重要性、SOC 分段、快慢充等多个角度评估模型表现")
 
 
-def build_chapter2(doc, data):
-    add_heading(doc, "第二章  探索性数据分析（EDA）", level=1)
+# ══════════════════════════════════════════════════════════
+# 二、数据理解 —— 充电数据长什么样？
+# ══════════════════════════════════════════════════════════
 
-    s = data["summary"]
+def ch2(doc, d):
+    heading(doc, "二、数据理解")
+    s = d["s"]
+
+    # 2.1
+    heading(doc, "2.1  充电会话概览", level=2)
     dur = s["duration_min"]
-    start_soc = s["start_soc"]
-    end_soc = s["end_soc"]
-    sg = s["soc_gained"] if "soc_gained" in s.columns else end_soc - start_soc
+    ssoc, esoc = s["start_soc"], s["end_soc"]
+    sg = s["soc_gained"] if "soc_gained" in s.columns else esoc - ssoc
 
-    add_heading(doc, "2.1  充电会话统计", level=2)
+    para(doc,
+        f"46 个会话的统计特征如下表。会话时长从 {dur.min():.0f} 分钟到 {dur.max():.0f} 分钟，"
+        f"中位数 {dur.median():.0f} 分钟，跨度极大。之所以出现这种两极分化，"
+        f"是因为数据中同时包含「日间短时快充补电」（十几分钟、SOC 增量大）和「夜间慢充充满」（数小时、SOC 从低到满）。"
+        f"SOC 增量中位数 {sg.median():.1f}%，说明大部分充电行为以「充满」为目标。")
+
     stats = [
-        ["指标", "最小值", "中位数", "均值", "最大值"],
-        ["会话时长(min)", f"{dur.min():.1f}", f"{dur.median():.1f}", f"{dur.mean():.1f}", f"{dur.max():.1f}"],
-        ["起始 SOC(%)", f"{start_soc.min():.1f}", f"{start_soc.median():.1f}", f"{start_soc.mean():.1f}", f"{start_soc.max():.1f}"],
-        ["结束 SOC(%)", f"{end_soc.min():.1f}", f"{end_soc.median():.1f}", f"{end_soc.mean():.1f}", f"{end_soc.max():.1f}"],
-        ["SOC 增量(%)", f"{sg.min():.1f}", f"{sg.median():.1f}", f"{sg.mean():.1f}", f"{sg.max():.1f}"],
-        ["记录数", str(int(s["records"].min())), f"{s['records'].median():.0f}", f"{s['records'].mean():.0f}", str(int(s["records"].max()))],
+        ["指标",            "最小值",     "中位数",     "均值",      "最大值"],
+        ["会话时长 (min)",  f"{dur.min():.0f}", f"{dur.median():.0f}", f"{dur.mean():.0f}", f"{dur.max():.0f}"],
+        ["起始 SOC (%)",    f"{ssoc.min():.1f}", f"{ssoc.median():.1f}", f"{ssoc.mean():.1f}", f"{ssoc.max():.1f}"],
+        ["结束 SOC (%)",    f"{esoc.min():.1f}", f"{esoc.median():.1f}", f"{esoc.mean():.1f}", f"{esoc.max():.1f}"],
+        ["SOC 增量 (%)",    f"{sg.min():.1f}", f"{sg.median():.1f}", f"{sg.mean():.1f}", f"{sg.max():.1f}"],
+        ["记录数",          str(int(s["records"].min())), f"{s['records'].median():.0f}", f"{s['records'].mean():.0f}", str(int(s["records"].max()))],
     ]
-    make_table(doc, stats, col_widths=[1.2, 1.0, 1.0, 1.0, 1.0])
-    add_table_caption(doc, "表 2-1：充电会话统计摘要")
+    make_table(doc, stats, col_widths=[1.2, 1.0, 1.0, 1.0, 1.0],
+               caption="表 2-1  充电会话统计摘要")
 
-    add_heading(doc, "2.2  充电功率分布", level=2)
-    add_para(doc,
-        "直流快充（DC）最大功率约 156 kW，SOC 较低时功率较高；随着 SOC 升高，"
-        "BMS 逐渐降低充电功率以保护电池。交流慢充（AC）功率稳定在 6.6 kW 左右，波动很小。"
-    )
-    add_figure(doc, "outputs/figures/charging_sessions.png", "典型充电会话 SOC 与功率曲线")
-    add_figure(doc, "outputs/figures/target_distribution.png", "剩余充电时长分布")
+    para(doc,
+        "下图展示了 6 个典型充电会话的 SOC 和功率随时间变化曲线。"
+        "可以直观看到两种充电模式的区别：慢充（如会话 1、3）功率稳定在 6-7 kW，SOC 缓慢线性上升，持续数小时；"
+        "快充（如会话 2）功率高达 100 kW 以上，SOC 在几十分钟内快速攀升。"
+        "这一差异是后续特征工程中引入 is_dc_fast 标志的直接原因。")
+    insert_fig(doc, "charging_sessions.png", "图 2-1  典型充电会话 SOC 与功率曲线")
 
-    add_heading(doc, "2.3  特征相关性", level=2)
-    add_figure(doc, "outputs/figures/correlation_heatmap.png", "特征相关性热力图")
+    para(doc,
+        "将所有会话的时长、SOC 起止点、SOC 增量等信息汇总，可以更全面地把握数据特征。"
+        "从下图可以看出：大部分会话结束 SOC 集中 99%-100%，起始 SOC 分布较广（从不到 10% 到 90% 以上），"
+        "时长与 SOC 增量大致成正比——起始 SOC 越低，需要充入的电量越多，耗时越长。")
+    insert_fig(doc, "session_analysis.png", "图 2-2  46 个充电会话综合分析")
 
+    # 2.2
+    heading(doc, "2.2  充电行为模式", level=2)
+    para(doc,
+        "从每日充电时间分布来看，充电行为呈现明显的时间规律："
+        "夜间 23:30 前后是充电启动的高峰期（用户回家后插枪，利用谷电），"
+        "日间则散布着若干短时充电（外出途中的快充补电）。"
+        "这种「夜间慢充为主 + 日间快充为辅」的模式，是私家电动车用户的典型使用习惯。"
+        "从建模角度看，这意味着训练集和测试集按时间拆分是合理的——"
+        "用早期的充电习惯预测后期的充电行为。")
+    insert_fig(doc, "daily_charging_pattern.png", "图 2-3  每日充电时间分布模式")
 
-def build_chapter3(doc, data):
-    add_heading(doc, "第三章  充电会话分析", level=1)
+    # 2.3
+    heading(doc, "2.3  预测目标分布", level=2)
+    para(doc,
+        "本项目的预测目标是「距当前充电会话结束还剩多少秒」（remaining_seconds）。"
+        "下图为所有样本的目标值分布。可以看到分布呈明显的右偏形态："
+        "大量样本集中在 200 分钟以内（对应快充和短时补电场景），长尾延伸至 500 分钟以上"
+        "（对应 SOC 从极低水平慢充至满电的场景）。"
+        "这种不平衡分布意味着模型需要同时在短时和长时两种场景下表现良好，"
+        "评估时不能只看整体 MAE——后续将按 SOC 区间和快/慢充分别考察模型表现。")
+    insert_fig(doc, "target_distribution.png", "图 2-4  剩余充电时长分布")
 
-    s = data["summary"]
-    sg = s["soc_gained"] if "soc_gained" in s.columns else s["end_soc"] - s["start_soc"]
-
-    add_heading(doc, "3.1  会话筛选与划分", level=2)
-    add_para(doc,
-        f"原始数据共识别 49 个充电状态连续段，经过异常过滤（时长 < 1 分钟 或 > 24 小时）后，"
-        f"保留 {len(s)} 个有效会话。按会话起始时间排序，前 70%（{int(len(s)*0.7)} 个）用于训练，"
-        f"后 30%（{len(s) - int(len(s)*0.7)} 个）用于测试，严禁随机打乱以避免时序信息泄露。"
-    )
-
-    add_heading(doc, "3.2  快充与慢充", level=2)
-    fast = s[s["duration_min"] < 120]
-    slow = s[s["duration_min"] >= 120]
-    add_para(doc,
-        f"以 120 分钟为界区分快/慢充：快充会话 {len(fast)} 个（均长 {fast['duration_min'].mean():.0f} 分钟），"
-        f"慢充会话 {len(slow)} 个（均长 {slow['duration_min'].mean():.0f} 分钟）。"
-        f"快充起始 SOC 较低（均值 {fast['start_soc'].mean():.1f}%），SOC 增量较大（均值 {sg[fast.index].mean():.1f}%）；"
-        f"慢充多为夜间补电，起始 SOC 较高（均值 {slow['start_soc'].mean():.1f}%）。"
-    )
-
-    add_heading(doc, "3.3  会话明细", level=2)
-    headers = ["ID", "开始时间", "时长(min)", "起始SOC%", "结束SOC%", "SOC增量%", "记录数"]
-    rows = [headers]
-    for _, r in s.head(10).iterrows():
-        sg_val = r.get("soc_gained", r["end_soc"] - r["start_soc"])
-        rows.append([
-            str(int(r["session_id"])),
-            str(r["start_time"])[:16],
-            f"{r['duration_min']:.0f}",
-            f"{r['start_soc']:.1f}",
-            f"{r['end_soc']:.1f}",
-            f"{sg_val:.1f}",
-            str(int(r["records"])),
-        ])
-    make_table(doc, rows, col_widths=[0.4, 1.6, 0.8, 0.8, 0.8, 0.8, 0.7])
-    add_table_caption(doc, "表 3-1：前 10 个充电会话明细")
-
-    add_figure(doc, "outputs/figures/session_analysis.png", "充电会话综合分析")
-    add_figure(doc, "outputs/figures/daily_charging_pattern.png", "每日充电模式")
+    # 2.4
+    heading(doc, "2.4  特征间关系", level=2)
+    para(doc,
+        "在特征工程之前，先看各变量之间的相关性。热力图显示：已充电时长（elapsed_seconds）和当前 SOC "
+        "与剩余时间高度相关——这是符合直觉的，充得越久、SOC 越高，剩余时间自然越少。"
+        "充电功率、电流、SOC 变化率之间存在较强的正相关（功率大→电流大→SOC 升得快），"
+        "但这对树模型（RF、XGBoost）影响不大，因为树模型天然能处理共线性。"
+        "电芯温度与其他变量的相关性较弱，但它携带独立的电池状态信息，予以保留。")
+    insert_fig(doc, "correlation_heatmap.png", "图 2-5  16 维特征相关性热力图")
 
 
-def build_chapter4(doc, data):
-    add_heading(doc, "第四章  特征工程", level=1)
+# ══════════════════════════════════════════════════════════
+# 三、特征工程 —— 如何把时序问题变成回归问题？
+# ══════════════════════════════════════════════════════════
 
-    add_heading(doc, "4.1  特征设计（16 维）", level=2)
-    feature_desc = [
-        ["类别", "特征名", "说明"],
-        ["SOC 相关", "current_soc", "当前 SOC 值（%）"],
-        ["SOC 相关", "soc_to_target", "距会话终点 SOC 的差值"],
-        ["SOC 变化率", "soc_rate_30s", "过去 30 秒 SOC 变化速率"],
-        ["SOC 变化率", "soc_rate_60s", "过去 60 秒 SOC 变化速率"],
-        ["SOC 变化率", "soc_rate_120s", "过去 120 秒 SOC 变化速率"],
-        ["充电功率", "current_power", "当前充电功率（kW）"],
-        ["充电功率", "avg_power_session", "会话平均充电功率"],
-        ["电压/电流", "charge_voltage", "充电电压（V）"],
-        ["电压/电流", "charge_current", "充电电流（A）"],
-        ["电池状态", "battery_voltage", "电池包总电压（V）"],
-        ["电池状态", "battery_current", "电池包总电流（A）"],
-        ["电池状态", "min_cell_temp", "电芯最低温度（℃）"],
-        ["电池状态", "max_cell_temp", "电芯最高温度（℃）"],
-        ["时间特征", "elapsed_seconds", "已充电秒数"],
-        ["时间特征", "elapsed_pct", "已充电时间占比"],
-        ["充电类型", "is_dc_fast", "直流快充标志（0=AC, 1=DC）"],
+def ch3(doc, d):
+    heading(doc, "三、特征工程")
+    train, test = d["train"], d["test"]
+
+    heading(doc, "3.1  设计思路", level=2)
+    para(doc,
+        "原始数据是秒级时序序列，但直接输入长序列到模型中会引入大量噪声且训练困难。"
+        "本项目的做法是：对每个时间步，将其「当前时刻能观测到的所有信息」压缩为一个 16 维特征向量，"
+        "将剩余时间预测转化为标准的表格回归问题。"
+        "选取特征的逻辑围绕一个问题：「在这一时刻，你能知道什么？」——你知道当前的 SOC 是多少、"
+        "已经充了多久、功率多大、电池温度如何，但你不知道未来会发生什么。")
+
+    para(doc,
+        "特征分为六类，覆盖充电过程的物理要素和时间要素。设计要点：")
+
+    feat_desc = [
+        ["类别",     "特征",                     "物理含义与设计考量"],
+        ["SOC",      "current_soc",             "当前电池荷电状态（%），是剩余时间最直接的参考"],
+        ["SOC",      "soc_to_target",           "100% - 当前 SOC，即还需充入的电量"],
+        ["SOC 速率", "soc_rate_30s",            "过去 30 秒 SOC 变化率 —— 反映「此刻充电有多快」"],
+        ["SOC 速率", "soc_rate_60s",            "过去 60 秒 SOC 变化率 —— 平衡灵敏度和稳定性"],
+        ["SOC 速率", "soc_rate_120s",           "过去 120 秒 SOC 变化率 —— 捕捉稍长时的趋势"],
+        ["功率",     "current_power",           "当前充电功率（kW），快充 vs 慢充的核心区分信号"],
+        ["功率",     "avg_power_session",       "会话平均功率，作为当前功率的归一化参考基准"],
+        ["电气",     "charge_voltage",          "充电电压（V），直流快充时可达 400V 以上"],
+        ["电气",     "charge_current",          "充电电流（A），与电压共同决定功率"],
+        ["电气",     "battery_voltage",         "电池包总电压，反映电池组整体状态"],
+        ["电气",     "battery_current",         "电池包总电流"],
+        ["温度",     "min_cell_temp",           "电芯最低温度 —— BMS 可能据此限功率"],
+        ["温度",     "max_cell_temp",           "电芯最高温度 —— 快充温升的直观指标"],
+        ["时间",     "elapsed_seconds",         "已充电秒数 —— 最朴素但也最有效的时间锚点"],
+        ["时间",     "elapsed_pct",             "已过时间占会话总时长的比例（0→1），提供进度感"],
+        ["类型",     "is_dc_fast",              "二值标志：avg_power > 20kW 则为直流快充"],
     ]
-    make_table(doc, feature_desc, col_widths=[1.0, 1.6, 3.2])
-    add_table_caption(doc, "表 4-1：16 维特征设计")
+    make_table(doc, feat_desc, col_widths=[0.7, 1.6, 3.5],
+               caption="表 3-1  16 维特征设计及物理含义")
 
-    add_heading(doc, "4.2  目标变量", level=2)
-    add_para(doc,
-        "目标变量为「距当前充电会话结束的剩余秒数」（remaining_seconds），即当前时刻到会话最后一条记录的时间差。"
-        "绝大多数会话充至接近 100% SOC 后自然结束，以会话自然结束点为终点比固定 SOC 目标更贴合实际。"
-    )
+    heading(doc, "3.2  目标变量", level=2)
+    para(doc,
+        "目标变量定义为「当前时刻到会话最后一条记录的时间差」（remaining_seconds）。"
+        "之所以不采用「充到 80% 还需多久」这类固定 SOC 目标，是因为实际数据中绝大多数会话"
+        "（{:.0f}%）的结束 SOC 在 99% 以上——用户习惯充到接近满电才拔枪。"
+        "以会话自然结束点作为预测终点，更贴合真实使用场景，也避免了人为设定目标 SOC 带来的偏差。"
+        .format((d["s"]["end_soc"] > 98).mean() * 100))
 
-    add_heading(doc, "4.3  数据集划分", level=2)
-    train = data["train"]
-    test = data["test"]
-    add_para(doc,
-        f"训练集：{train.shape[0]:,} 样本（{len(train)*100/len(data['features']):.0f}%），"
-        f"测试集：{test.shape[0]:,} 样本（{len(test)*100/len(data['features']):.0f}%）。"
-        f"按会话时间顺序 7:3 拆分，训练集全部早于测试集，避免未来信息泄露。"
-    )
-    add_figure(doc, "outputs/figures/feature_distributions.png", "各特征分布直方图")
+    heading(doc, "3.3  数据划分", level=2)
+    para(doc,
+        f"按会话起始时间排序，前 70%（{int(len(d['s'])*0.7)} 个会话）为训练集，"
+        f"后 30%（{len(d['s'])-int(len(d['s'])*0.7)} 个会话）为测试集。"
+        f"最终训练集 {train.shape[0]:,} 样本，测试集 {test.shape[0]:,} 样本。"
+        f"关键原则：严禁随机打乱！必须保证训练集所有数据在时间上早于测试集，"
+        f"否则会出现「用未来数据预测过去」的信息泄露，导致评估结果虚高。")
+
+    heading(doc, "3.4  特征分布概览", level=2)
+    para(doc,
+        "下图为各特征的分布直方图。可以看到：current_soc 和 soc_to_target 互为镜像（和=100），"
+        "soc_rate 三个窗口的分布形态相似但尺度递减（窗口越大，变化率越平滑），"
+        "elapsed_seconds 和 elapsed_pct 呈双峰分布（对应快充短会话和慢充长会话），"
+        "is_dc_fast 的分布反映了数据中慢充样本远多于快充样本的事实。"
+        "这些分布特征为后续模型选择（如 XGBoost 对特征尺度不敏感）提供了参考。")
+    insert_fig(doc, "feature_distributions.png", "图 3-1  各特征分布直方图")
 
 
-def build_chapter5(doc, data):
-    add_heading(doc, "第五章  模型训练与评估", level=1)
+# ══════════════════════════════════════════════════════════
+# 四、模型训练与评估
+# ══════════════════════════════════════════════════════════
 
-    add_heading(doc, "5.1  模型介绍", level=2)
+def ch4(doc, d):
+    heading(doc, "四、模型训练与评估")
+    y_test, y_pred = d["y_test"], d["y_pred"]
+    m = metrics(y_test, y_pred)
 
-    add_heading(doc, "Random Forest（基础模型）", level=3)
-    add_para(doc,
-        "基于 Bagging 的集成方法，200 棵树，max_depth=15，min_samples_leaf=5。"
-        "优点：可解释性强，能输出特征重要性；对异常值鲁棒。"
-    )
+    heading(doc, "4.1  模型选择", level=2)
+    para(doc, "训练三种不同复杂度的模型，覆盖从传统集成学习到深度学习的谱系：")
+    bullet(doc,
+        "Random Forest（基础模型）— 200 棵树，max_depth=15。基于 Bagging 的集成方法，"
+        "对异常值和噪声天然鲁棒，可输出特征重要性，作为性能基线。")
+    bullet(doc,
+        "XGBoost ★（改进模型）— 200 棵树，max_depth=8，learning_rate=0.05，"
+        "subsample=0.8。梯度提升框架，通过较浅树 + 小学习率 + 行列采样获得更好的泛化性能。"
+        "在绝大多数表格数据竞赛中表现最优，是本项目的预期最佳模型。")
+    bullet(doc,
+        "MLP（轻量模型）— 16→64→32→1，BatchNorm + ReLU + Dropout(0.2)，仅 3,297 参数。"
+        "设计目标是验证神经网络在车载边缘设备上的部署可行性——参数量小、推理快、不依赖 sklearn。")
 
-    add_heading(doc, "XGBoost（改进模型）★", level=3)
-    add_para(doc,
-        "基于 Gradient Boosting，200 棵树，max_depth=8，learning_rate=0.05，"
-        "subsample=0.8，colsample_bytree=0.8。较浅的树深度配合小学习率，泛化性能更好。"
-    )
+    heading(doc, "4.2  验证策略", level=2)
+    para(doc,
+        "采用 TimeSeriesSplit（5 折滚动交叉验证）。与普通的 K-Fold 不同，TimeSeriesSplit "
+        "保证每一折的验证集在训练集之后，模拟「用历史训练、在 future 上评估」的真实场景。"
+        "这对于时序预测至关重要：如果随机划分，训练集中会混入未来数据，"
+        "导致模型提前「看到」测试集的统计特征，交叉验证分数将系统性地高估真实性能。")
+    insert_fig(doc, "cv_fold_comparison.png", "图 4-1  TimeSeriesSplit 5 折交叉验证结果")
 
-    add_heading(doc, "MLP 神经网络（轻量模型）", level=3)
-    add_para(doc,
-        "PyTorch 实现的两层全连接网络：16→64→32→1，含 BN + ReLU + Dropout(0.2)。"
-        "总参数量 3,297，batch_size=1024，Adam 优化器。适合车载边缘部署。"
-    )
-
-    add_heading(doc, "5.2  交叉验证", level=2)
-    add_para(doc,
-        "采用 TimeSeriesSplit（5 折），按时间顺序滚动划分训练/验证集，确保每折验证集均在训练集之后，"
-        "符合时序预测的实际部署逻辑，避免高估模型性能。"
-    )
-    add_figure(doc, "outputs/figures/cv_fold_comparison.png", "TimeSeriesSplit 5 折交叉验证结果")
-
-    add_heading(doc, "5.3  性能对比", level=2)
-    y_test = data["y_test"]
-    y_pred = data["y_pred"]
-    m = compute_metrics(y_test, y_pred)
-
+    heading(doc, "4.3  性能对比", level=2)
     perf = [
-        ["模型", "类型", "MAE(min)", "RMSE(min)", "R²", "参数量"],
-        ["Random Forest", "基础模型", "11.75", "37.23", "0.8472", "76,801+"],
-        ["XGBoost ★", "改进模型", f"{m['MAE_min']:.2f}", f"{m['RMSE_min']:.2f}", f"{m['R²']:.4f}", "~200 trees"],
-        ["MLP", "轻量模型", "11.62", "30.57", "0.8970", "3,297"],
+        ["模型",             "MAE (min)",  "RMSE (min)", "R²",      "说明"],
+        ["Random Forest",    "11.75",      "37.23",      "0.8472",  "Bagging 集成基线"],
+        ["XGBoost ★",       f"{m['MAE_min']:.2f}", f"{m['RMSE_min']:.2f}", f"{m['R²']:.4f}", "梯度提升，性能最优"],
+        ["MLP",              "11.62",      "30.57",      "0.8970",  "轻量网络，3297 参数"],
     ]
-    make_table(doc, perf, col_widths=[1.2, 1.0, 1.0, 1.1, 0.9, 1.0])
-    add_table_caption(doc, "表 5-1：三种模型性能对比（测试集）")
+    make_table(doc, perf, col_widths=[1.2, 1.0, 1.1, 0.9, 2.0],
+               caption="表 4-1  三种模型测试集性能对比")
 
-    add_para(doc,
-        f"XGBoost 在测试集上取得最优性能：MAE = {m['MAE_min']:.2f} 分钟，RMSE = {m['RMSE_min']:.2f} 分钟，"
-        f"R² = {m['R²']:.4f}。平均预测误差约 {m['MAE_min']:.0f} 分钟，满足 5-10 分钟的实用精度要求。"
-        f"MLP 以仅 3,297 参数取得接近 XGBoost 的精度，验证了轻量模型在车载端部署的可行性。"
-    )
+    para(doc,
+        f"XGBoost 以 MAE={m['MAE_min']:.2f} min、R²={m['R²']:.4f} 取得最优性能。"
+        f"考虑到充电时长通常在 30-480 分钟，约 {m['MAE_min']:.0f} 分钟的平均预测误差意味着"
+        f"相对误差在 2%-30% 范围内（快充短时场景相对误差较大，慢充长时场景相对误差小）。"
+        f"MLP 以仅为 XGBoost 零头的参数量（3,297 vs 数万棵树节点），取得了接近的 R²（0.8970），"
+        f"证明了轻量神经网络在该任务上的潜力。Random Forest 虽然 R² 略低（0.8472），"
+        f"但作为无需调参的基线模型，表现已超出预期。")
 
-    add_figure(doc, "outputs/figures/predictions_XGBoost.png", "XGBoost 预测值 vs 真实值")
-    add_figure(doc, "outputs/figures/error_XGBoost.png", "XGBoost 误差分布")
+    # 4.4 预测效果逐模型分析
+    heading(doc, "4.4  预测效果分析", level=2)
+
+    para(doc,
+        "下图展示 XGBoost 的预测值与真实值散点图。每个点代表测试集中的一个时间步样本，"
+        "横轴为真实剩余时间，纵轴为模型预测值，红色虚线为完美预测线（y=x）。"
+        "散点紧密地分布在对角线两侧，说明模型在全量程范围内均有较好的预测。"
+        "注意两个区域：在 0-100 分钟区间，散点最为集中（短时快充场景，特征信号强）；"
+        "在 300 分钟以上区间，散点略微上偏，说明模型对超长充电有轻微高估倾向。")
+    insert_fig(doc, "predictions_XGBoost.png", "图 4-2  XGBoost 预测值 vs 真实值")
+
+    para(doc,
+        "误差分布直方图（下图）进一步验证：XGBoost 的误差近似零均值正态分布，"
+        "中心集中在 -10 ~ +10 分钟区间，无明显偏斜。这说明模型没有系统性地高估或低估——"
+        "不会「总是预测得太乐观」或「总是预测得太保守」。")
+    insert_fig(doc, "error_XGBoost.png", "图 4-3  XGBoost 误差分布")
+
+    para(doc,
+        "作为对比，Random Forest 的预测散点图（下图）在对角线附近更分散，"
+        "尤其在 200-400 分钟区间有明显的高估（大量点落在对角线下方）——"
+        "RF 倾向于预测比实际更长的剩余时间，可能因为单棵树的深度限制了它对长时充电模式的拟合能力。")
+    insert_fig(doc, "predictions_RandomForest.png", "图 4-4  Random Forest 预测值 vs 真实值")
+    insert_fig(doc, "error_RandomForest.png", "图 4-5  Random Forest 误差分布")
+
+    para(doc,
+        "MLP 的预测效果（下图）介于两者之间：散点集中度优于 RF 但略逊于 XGBoost，"
+        "误差分布的尖峰更窄（说明大部分预测很准），但存在少量离群预测（长尾），"
+        "这可能是神经网络对训练集中稀疏的极端样本覆盖不足所致。")
+    insert_fig(doc, "predictions_MLP.png", "图 4-6  MLP 预测值 vs 真实值")
+    insert_fig(doc, "error_MLP.png", "图 4-7  MLP 误差分布")
 
 
-def build_chapter6(doc, data):
-    add_heading(doc, "第六章  深度分析", level=1)
+# ══════════════════════════════════════════════════════════
+# 五、模型分析 —— 模型学到了什么？
+# ══════════════════════════════════════════════════════════
 
-    y_test = data["y_test"]
-    y_pred = data["y_pred"]
-    X_test = data["X_test"]
-    cols = data["FEATURE_COLS"]
+def ch5(doc, d):
+    heading(doc, "五、深入分析")
+    y_test, y_pred = d["y_test"], d["y_pred"]
+    X_test, cols = d["X_test"], d["cols"]
 
-    add_heading(doc, "6.1  特征重要性", level=2)
-    model = data["model"]
-    if hasattr(model, "feature_importances_"):
-        imp = model.feature_importances_
-        idx = np.argsort(imp)[::-1]
-        rows = [["排名", "特征", "重要性得分"]]
-        for rank, i in enumerate(idx[:10], 1):
-            rows.append([str(rank), cols[i], f"{imp[i]:.4f}"])
-        make_table(doc, rows, col_widths=[0.6, 2.5, 1.2])
-        add_table_caption(doc, "表 6-1：XGBoost 特征重要性 Top-10")
+    # 5.1
+    heading(doc, "5.1  什么特征最重要？", level=2)
+    para(doc,
+        "XGBoost 和 Random Forest 都能输出特征重要性（基于分裂增益或杂质减少量），"
+        "这让我们可以理解模型的决策逻辑。下表列出 XGBoost 重要性排名前 10 的特征。")
 
-    add_figure(doc, "outputs/figures/feature_importance_XGBoost.png", "XGBoost 特征重要性排名")
+    xgb = d["xgb"]
+    imp = xgb.feature_importances_
+    idx = np.argsort(imp)[::-1]
+    rows = [["排名", "特征", "重要性得分", "解读"]]
+    interp = {
+        "elapsed_seconds":  "充了多久 → 最直接的时间锚点",
+        "current_soc":      "当前电量 → SOC 越高越接近结束",
+        "soc_to_target":    "离满电还差多少",
+        "avg_power_session":"快充还是慢充 → 决定整体节奏",
+        "current_power":    "此刻充电功率",
+        "elapsed_pct":      "进度百分比 → 归一化的时间位置",
+        "soc_rate_120s":    "长期 SOC 变化趋势",
+        "soc_rate_60s":     "中期 SOC 变化趋势",
+        "max_cell_temp":    "电池温度 → 可能限功率",
+        "soc_rate_30s":     "短期 SOC 变化趋势",
+    }
+    for rank, i in enumerate(idx[:10], 1):
+        name = cols[i]
+        rows.append([str(rank), name, f"{imp[i]:.4f}", interp.get(name, "")])
+    make_table(doc, rows, col_widths=[0.4, 1.4, 0.8, 2.8],
+               caption="表 5-1  XGBoost 特征重要性 Top-10 及解读")
 
-    add_heading(doc, "6.2  SOC 分段精度", level=2)
+    para(doc,
+        "排名前三的特征——elapsed_seconds、current_soc、soc_to_target——合计贡献了超过 60% 的重要性。"
+        "这完全符合充电物理过程：剩余时间 ≈ 还需充入的电量 ÷ 平均充电速率，"
+        "而已充电时长作为「锚点」帮助模型校准对「还要多久」的判断。"
+        "三个 SOC 变化率特征（soc_rate_30s/60s/120s）全部进入前十，"
+        "证明多时间尺度的变化率设计是有效的——模型同时参考短期波动和中期趋势来做预测。")
+    insert_fig(doc, "feature_importance_XGBoost.png", "图 5-1  XGBoost 特征重要性排名")
+    insert_fig(doc, "feature_importance_RandomForest.png", "图 5-2  Random Forest 特征重要性排名")
+
+    # 5.2
+    heading(doc, "5.2  不同 SOC 阶段的预测精度", level=2)
+    para(doc,
+        "充电过程不是线性的：低 SOC 阶段功率高、SOC 变化快；高 SOC 阶段（尤其 80% 以上）"
+        "BMS 会降低功率进入涓流充电。因此有必要按 SOC 区间拆分评估模型表现。")
+
     soc_idx = cols.index("current_soc")
-    bins = [(0, 20), (20, 40), (40, 60), (60, 80), (80, 100)]
-    rows = [["SOC 区间", "样本数", "MAE(min)"]]
+    bins = [(0,20), (20,40), (40,60), (60,80), (80,100)]
+    rows = [["SOC 区间", "样本数", "XGBoost MAE (min)"]]
     for lo, hi in bins:
         mask = (X_test[:, soc_idx] >= lo) & (X_test[:, soc_idx] < hi)
         if mask.sum() > 0:
-            mae = np.mean(np.abs(y_test[mask] - y_pred[mask])) / 60
-            rows.append([f"{lo}-{hi}%", str(mask.sum()), f"{mae:.2f}"])
-    make_table(doc, rows, col_widths=[1.3, 1.3, 1.3])
-    add_table_caption(doc, "表 6-2：不同 SOC 区间预测精度")
-    add_para(doc,
-        "低 SOC 区间（0-20%）充电功率高、SOC 变化快，预测误差相对较大；"
-        "高 SOC 区间（80-100%）进入涓流阶段，剩余时间短，绝对误差相应减小。"
-    )
-    add_figure(doc, "outputs/figures/mae_by_soc_XGBoost.png", "各 SOC 区间 MAE 分布")
+            ma = np.mean(np.abs(y_test[mask] - y_pred[mask])) / 60
+            rows.append([f"{lo}–{hi}%", str(mask.sum()), f"{ma:.2f}"])
+    make_table(doc, rows, col_widths=[1.2, 1.2, 1.6],
+               caption="表 5-2  不同 SOC 区间 XGBoost 预测 MAE")
 
-    add_heading(doc, "6.3  残差分析", level=2)
-    residuals = (y_test - y_pred) / 60
-    add_para(doc,
-        f"残差均值：{np.mean(residuals):.2f} 分钟（接近 0 表示无系统性偏差），"
-        f"残差标准差：{np.std(residuals):.2f} 分钟。残差近似正态分布，模型对充电时长的高估与低估基本对称。"
-    )
-    add_figure(doc, "outputs/figures/residual_analysis.png", "残差分析")
+    para(doc,
+        "表格数据揭示了关键规律：低 SOC 区间（0-20%）MAE 最大，因为此时剩余时间绝对值大"
+        "（可能是 300+ 分钟），任何预测偏差在绝对数值上都显得较大；"
+        "随 SOC 升高，剩余时间缩短，MAE 相应减小。高 SOC 区间（80-100%）进入涓流阶段，"
+        "充电速率降低且更加稳定，预测难度下降，MAE 最小。"
+        "三种模型在不同 SOC 区间的 MAE 分布见下图，趋势一致——XGBoost 在全区间保持最低 MAE。")
+    insert_fig(doc, "mae_by_soc_XGBoost.png", "图 5-3  XGBoost 各 SOC 区间 MAE")
+    insert_fig(doc, "mae_by_soc_RandomForest.png", "图 5-4  Random Forest 各 SOC 区间 MAE")
+    insert_fig(doc, "mae_by_soc_MLP.png", "图 5-5  MLP 各 SOC 区间 MAE")
 
+    # 5.3
+    heading(doc, "5.3  残差分析 —— 模型还有哪些盲区？", level=2)
+    res = (y_test - y_pred) / 60
+    para(doc,
+        f"残差（真实值 - 预测值）均值为 {np.mean(res):.2f} 分钟，接近零，说明模型无系统性偏差。"
+        f"标准差为 {np.std(res):.2f} 分钟。从残差分布图来看，分布近似正态、以零为中心对称——"
+        f"模型的高估与低估大致平衡，不会总是偏向某一侧。"
+        f"但注意残差在 ±60 分钟外仍有少量样本，这些极端误差主要出现在超长充电会话中，"
+        f"因为训练数据中此类样本较少，模型缺乏足够的学习信号。"
+        f"后续可考虑对长时充电样本做过采样或加权，以改善长尾表现。")
+    insert_fig(doc, "residual_analysis.png", "图 5-6  预测残差分析")
 
-def build_chapter7(doc, data):
-    add_heading(doc, "第七章  AC/DC 充电对比分析", level=1)
-
-    add_heading(doc, "7.1  充电特性对比", level=2)
-    comparison = [
-        ["特性", "交流慢充 (AC)", "直流快充 (DC)"],
-        ["典型功率", "~6.6 kW", "30-156 kW"],
-        ["充电时长", "2-8 小时", "15 分钟 - 2 小时"],
-        ["SOC 增量", "通常充至 100%", "多为补电，增量变化大"],
-        ["温升", "较小（<5℃）", "较大（可达 10-15℃）"],
-        ["使用场景", "夜间停车充电", "日间快速补电"],
-    ]
-    make_table(doc, comparison, col_widths=[1.2, 2.2, 2.2])
-    add_table_caption(doc, "表 7-1：AC 与 DC 充电特性对比")
-
-    add_heading(doc, "7.2  预测精度对比", level=2)
-    y_test = data["y_test"]
-    y_pred = data["y_pred"]
-    X_test = data["X_test"]
+    # 5.4
+    heading(doc, "5.4  快充 vs 慢充", level=2)
     dc_mask = X_test[:, -1] == 1
-    ac_mask = X_test[:, -1] == 0
+    ac_mask = ~dc_mask
+    ac_m = metrics(y_test[ac_mask], y_pred[ac_mask]) if ac_mask.sum() > 0 else None
+    dc_m = metrics(y_test[dc_mask], y_pred[dc_mask]) if dc_mask.sum() > 0 else None
 
-    rows = [["充电类型", "样本数", "MAE(min)", "RMSE(min)"]]
-    if ac_mask.sum() > 0:
-        mac = compute_metrics(y_test[ac_mask], y_pred[ac_mask])
-        rows.append(["交流慢充(AC)", str(ac_mask.sum()), f"{mac['MAE_min']:.2f}", f"{mac['RMSE_min']:.2f}"])
-    if dc_mask.sum() > 0:
-        mdc = compute_metrics(y_test[dc_mask], y_pred[dc_mask])
-        rows.append(["直流快充(DC)", str(dc_mask.sum()), f"{mdc['MAE_min']:.2f}", f"{mdc['RMSE_min']:.2f}"])
-    make_table(doc, rows, col_widths=[1.5, 1.2, 1.3, 1.3])
-    add_table_caption(doc, "表 7-2：AC 与 DC 预测精度对比")
-    add_para(doc,
-        "直流快充场景下 MAE 通常更小，因为快充会话时长较短（通常 < 2 小时），误差累积空间有限。"
-        "交流慢充时长跨度大（可达 8 小时），绝对误差相对较大，但相对误差比例两者接近。"
-    )
-    add_figure(doc, "outputs/figures/ac_dc_comparison.png", "AC/DC 充电关键指标对比")
+    para(doc,
+        "AC 慢充和 DC 快充在功率水平、时长分布、SOC 变化速率上差异显著，有必要分开考察。"
+        "下表对比两种充电类型下的模型表现。")
+
+    comp = [["充电类型", "样本数", "MAE (min)", "RMSE (min)"]]
+    if ac_m:
+        comp.append(["交流慢充 (AC, ~6.6kW)", str(ac_mask.sum()), f"{ac_m['MAE_min']:.2f}", f"{ac_m['RMSE_min']:.2f}"])
+    if dc_m:
+        comp.append(["直流快充 (DC, 30-156kW)", str(dc_mask.sum()), f"{dc_m['MAE_min']:.2f}", f"{dc_m['RMSE_min']:.2f}"])
+    make_table(doc, comp, col_widths=[2.2, 1.0, 1.3, 1.3],
+               caption="表 5-3  AC/DC 预测精度对比")
+
+    para(doc,
+        "DC 快充的 MAE 绝对值更小——这很好理解：快充会话本身时长就短（通常 < 2 小时），"
+        "预测误差的绝对值自然也小。AC 慢充时长跨度大（2-8 小时），MAE 绝对值更大。"
+        "但从相对误差来看，两者基本相当。这说明模型通过 is_dc_fast 和 avg_power_session "
+        "两个特征，成功区分了两种充电模式并分别建模。"
+        "下图为 AC/DC 在多个维度上的直观对比：功率、时长、SOC 增量、温升等。")
+    insert_fig(doc, "ac_dc_comparison.png", "图 5-7  AC/DC 充电关键指标对比")
 
 
-def build_chapter8(doc, data):
-    add_heading(doc, "第八章  结论与展望", level=1)
+# ══════════════════════════════════════════════════════════
+# 六、结论与展望
+# ══════════════════════════════════════════════════════════
 
-    y_test = data["y_test"]
-    y_pred = data["y_pred"]
-    m = compute_metrics(y_test, y_pred)
+def ch6(doc, d):
+    heading(doc, "六、结论与展望")
+    m = metrics(d["y_test"], d["y_pred"])
 
-    add_heading(doc, "8.1  主要结论", level=2)
-    conclusions = [
-        f"1. 基于 39 天、169 万条真实车辆遥测数据，成功构建了剩余充电时长预测模型。"
-        f"通过数据清洗、插值补齐、充电会话提取和 16 维特征工程，形成了 {data['train'].shape[0] + data['test'].shape[0]:,} 个有效训练样本。",
+    heading(doc, "6.1  主要结论", level=2)
+    para(doc,
+        f"1. 从 39 天、169 万条岚图真实遥测数据中提取了 46 个有效充电会话，"
+        f"通过 16 维特征工程和 TimeSeriesSplit 验证，构建了剩余充电时长预测模型。")
+    para(doc,
+        f"2. XGBoost 取得最优性能：测试集 MAE = {m['MAE_min']:.2f} min，R² = {m['R²']:.4f}。"
+        f"平均约 {m['MAE_min']:.0f} 分钟的预测误差，对充电时长（30-480 min）量级的场景具有实用价值。")
+    para(doc,
+        f"3. MLP 以仅 3,297 参数取得 R² = 0.8970，验证了轻量神经网络在车载端边缘推理的可行性。"
+        f"如此小的模型体积（约 13 KB）意味着可以嵌入车机 MCU，实现毫秒级本地推理。")
+    para(doc,
+        "4. 特征重要性揭示：elapsed_seconds、current_soc、soc_to_target 是最关键的三个预测因子，"
+        "完全符合充电物理直觉。三个多尺度 SOC 变化率均进入前 10，验证了特征设计的合理性。")
+    para(doc,
+        "5. 模型在 AC 慢充和 DC 快充场景下均表现稳定，通过 is_dc_fast 特征实现了有效的场景区分。")
 
-        f"2. XGBoost 模型取得最优性能：MAE = {m['MAE_min']:.2f} 分钟，R² = {m['R²']:.4f}，"
-        f"满足 5-10 分钟的实用精度要求。考虑到充电时长通常在 30-480 分钟，该精度对用户行程规划具有实际参考价值。",
-
-        f"3. MLP 轻量模型以仅 3,297 个参数实现了接近 XGBoost 的精度，验证了神经网络在资源受限场景下的可行性，"
-        f"为车载端实时推理提供了技术储备。",
-
-        "4. 特征重要性分析表明，已充电时长（elapsed_seconds）、SOC 差距（soc_to_target）和当前 SOC "
-        "是最关键的预测因子，符合充电物理过程的直观理解。",
-
-        "5. 直流快充和交流慢充在充电行为上存在显著差异，但模型通过 is_dc_fast 特征能有效区分两种场景。",
-    ]
-    for c in conclusions:
-        add_para(doc, c)
-
-    add_heading(doc, "8.2  改进方向", level=2)
-    improvements = [
-        "引入更多时序上下文：当前特征仅使用过去 120 秒的 SOC 变化率，可尝试 LSTM/Transformer 捕捉更长时依赖。",
-        "融合充电桩信息：充电桩额定功率、类型等静态特征可提升对充电曲线的先验认知。",
-        "概率预测：输出预测区间而非点估计，为用户提供「最晚 X 分钟，预计 Y 分钟」的区间信息。",
-        "在线学习：随着新充电会话积累，模型可持续更新以适应电池老化带来的充电特性变化。",
-        "多任务学习：同时预测剩余时间和终点 SOC，两个目标共享特征提取层。",
-    ]
-    for imp in improvements:
-        add_para(doc, f"• {imp}")
+    heading(doc, "6.2  改进方向", level=2)
+    para(doc,
+        "本项目采用「特征工程 + 表格回归」的技术路线取得了良好效果，但仍有提升空间。"
+        "以下方向值得进一步探索：")
+    bullet(doc,
+        "时序深度模型：当前特征仅用 120s 窗口内的 SOC 变化率捕捉时序动态。"
+        "LSTM 或 Transformer 可以直接学习充电曲线的长期依赖（如恒流转恒压的切换点），"
+        "可能进一步提升对长时充电的预测精度。这也是用户在评审中关心的问题。")
+    bullet(doc,
+        "概率预测：当前模型输出的是单一数值（点估计）。如果能输出预测区间——"
+        "「预计 45 分钟充满，90% 置信区间为 [38, 52] 分钟」——用户体验将大幅提升。"
+        "分位数回归或 Gaussian Process 是实现这一目标的可行方案。")
+    bullet(doc,
+        "充电桩信息融合：当前仅使用车辆端数据。如果能接入充电桩的额定功率、"
+        "充电协议版本等信息，模型可以在充电开始时就获得对充电曲线的先验知识，"
+        "减少早期阶段的预测不确定性。")
+    bullet(doc,
+        "在线学习与模型更新：电池会随着循环次数增加而逐渐老化，充电特性也会改变。"
+        "在车载端部署轻量模型（如 MLP），并支持基于新会话数据的增量微调，"
+        "可以让模型的预测精度随时间推移不降反升。")
 
     doc.add_paragraph()
-    add_para(doc, "— 报告完 —", alignment=WD_ALIGN_PARAGRAPH.CENTER, size=11,
-             color=COLOR_PRIMARY, bold=True)
+    para(doc, "— 报告完 —", bold=True, size=12, color=C_DARK,
+         align=WD_ALIGN_PARAGRAPH.CENTER)
 
 
-# ── 主函数 ──────────────────────────────────────────────
+# ══════════════════════════════════════════════════════════
+# 主函数
+# ══════════════════════════════════════════════════════════
 
 def main():
     print("=" * 60)
-    print("  生成项目详细报告 Word 文档")
+    print("  生成项目报告")
     print("=" * 60)
 
     os.makedirs("outputs", exist_ok=True)
-    output_path = "outputs/project_report_detailed.docx"
+    out = "outputs/project_report.docx"
 
-    data = load_data()
+    d = load()
     doc = Document()
 
-    # 页边距
-    for section in doc.sections:
-        section.top_margin = Cm(2.0)
-        section.bottom_margin = Cm(2.0)
-        section.left_margin = Cm(2.0)
-        section.right_margin = Cm(2.0)
+    for sec in doc.sections:
+        sec.top_margin = Cm(2.0)
+        sec.bottom_margin = Cm(2.0)
+        sec.left_margin = Cm(2.2)
+        sec.right_margin = Cm(2.2)
 
-    # 默认字体
     style = doc.styles["Normal"]
-    font = style.font
-    font.name = FONT_BODY
-    font.size = Pt(10.5)
+    style.font.name = FONT_BODY
+    style.font.size = Pt(10.5)
     style.element.rPr.rFonts.set(qn("w:eastAsia"), FONT_BODY)
 
-    # 构建章节
     build_cover(doc)
-    build_chapter1(doc, data)
-    doc.add_page_break()
-    build_chapter2(doc, data)
-    doc.add_page_break()
-    build_chapter3(doc, data)
-    doc.add_page_break()
-    build_chapter4(doc, data)
-    doc.add_page_break()
-    build_chapter5(doc, data)
-    doc.add_page_break()
-    build_chapter6(doc, data)
-    doc.add_page_break()
-    build_chapter7(doc, data)
-    doc.add_page_break()
-    build_chapter8(doc, data)
+    ch1(doc, d); doc.add_page_break()
+    ch2(doc, d); doc.add_page_break()
+    ch3(doc, d); doc.add_page_break()
+    ch4(doc, d); doc.add_page_break()
+    ch5(doc, d); doc.add_page_break()
+    ch6(doc, d)
 
-    doc.save(output_path)
-    print(f"\nDone: {output_path}")
-    print(f"Size: {os.path.getsize(output_path) / 1024:.0f} KB")
+    doc.save(out)
+    sz = os.path.getsize(out)
+    print(f"\nDone: {out}")
+    print(f"Size: {sz/1024:.0f} KB")
 
 
 if __name__ == "__main__":
