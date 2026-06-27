@@ -36,3 +36,7 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# Skills (external dependencies)
+.agents/
+skills-lock.json
