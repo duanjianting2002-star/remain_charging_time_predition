@@ -1,0 +1,38 @@
+# 原始数据（528 MB，不纳入版本控制）
+data/DATA.csv
+
+# 生成的 Parquet 数据（可从原始数据重新生成）
+data/cleaned_data.parquet
+data/train_data.parquet
+data/test_data.parquet
+data/all_features.parquet
+
+# 模型文件（可重新训练）
+models/*.pkl
+models/*.pth
+models/*.pt
+
+# Python 缓存
+__pycache__/
+*.pyc
+*.pyo
+
+# Jupyter
+.ipynb_checkpoints/
+
+# IDE
+.vscode/
+.idea/
+
+# 临时文件
+outputs/~$*.docx
+~$*.docx
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# OS
+.DS_Store
+Thumbs.db
